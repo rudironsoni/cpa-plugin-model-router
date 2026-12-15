@@ -91,7 +91,7 @@ func handleModelRouterManagement(plugin *modelRouterPlugin, request pluginapi.Ma
 			return modelRouterJSONResponse(http.StatusServiceUnavailable, map[string]string{"error": "pools_unavailable"})
 		}
 		return modelRouterJSONResponse(http.StatusOK, map[string]any{
-			"enabled": plugin.config.Enabled, "pools": plugin.config.poolSummaries(), "approval_count": len(plugin.config.Approvals),
+			"quota_pilot": plugin.pools.pilotStatus(), "enabled": plugin.config.Enabled, "pools": plugin.config.poolSummaries(), "approval_count": len(plugin.config.Approvals),
 		})
 	case modelRouterManagementPath + "/catalog":
 		if request.Method != http.MethodGet {

@@ -869,3 +869,37 @@ func TestCacheUsageThroughCLIProxyAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestPilotRotationWithCLIProxyAPI(t *testing.T) {
+	const routes = `
+      credential_pools:
+        - alias: rotating
+          strategy: quota-pilot
+          targets:
+            - provider: openai-compatible-west
+              models: [shared, sibling]
+            - provider: openai-compatible-east
+              models: [shared]
+`
+	fixture := newRoutingFixture(t, routes)
+	for _, session := range []string{"a", "a", "b", "b", "c"} {
+		req, err := http.NewRequest("POST", fixture.baseURL+"/v1/chat/completions", strings.NewReader(`{"model":"rotating","messages":[{"role":"user","content":"fixture"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer local-test-key")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Session-Id", session)
+		res, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatal(res.StatusCode)
+		}
+	}
+	if calls := fixture.calls(); !slices.Equal(calls, []string{"west/shared", "west/shared", "east/shared", "east/shared", "west/shared"}) {
+		t.Fatal(calls)
+	}
+}

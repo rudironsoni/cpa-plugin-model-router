@@ -2013,6 +2013,7 @@ func startSmokeCPA(t *testing.T, binary, configPath, baseURL string, extraArgs .
 	logs := &smokeSyncBuffer{}
 	command := exec.Command(binary, append([]string{"--config", configPath}, extraArgs...)...)
 	command.Dir = filepath.Dir(configPath)
+	command.Env = append(os.Environ(), "HOME="+command.Dir)
 	command.Stdout = logs
 	command.Stderr = logs
 	if err := command.Start(); err != nil {

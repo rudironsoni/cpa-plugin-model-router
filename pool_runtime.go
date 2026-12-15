@@ -10,11 +10,15 @@ import (
 
 // All state is per plugin instance. Never hold the lock over a host call.
 type poolRuntime struct {
-	mu       sync.Mutex
-	now      func() time.Time
-	bindings map[sessionKey]poolBinding
-	until    map[cooldownScope]time.Time
-	latency  map[dispatchKey]time.Duration
+	pilot          pilotCache
+	rotations      map[string]*providerRotation
+	pilotMatches   int
+	pilotAvailable bool
+	mu             sync.Mutex
+	now            func() time.Time
+	bindings       map[sessionKey]poolBinding
+	until          map[cooldownScope]time.Time
+	latency        map[dispatchKey]time.Duration
 }
 type poolBinding struct {
 	key     dispatchKey
@@ -26,7 +30,7 @@ type cooldownScope struct {
 }
 
 func newPoolRuntime(now func() time.Time) *poolRuntime {
-	return &poolRuntime{now: now, bindings: make(map[sessionKey]poolBinding), until: make(map[cooldownScope]time.Time), latency: make(map[dispatchKey]time.Duration)}
+	return &poolRuntime{now: now, pilot: pilotCache{load: fetchPilot}, rotations: map[string]*providerRotation{}, bindings: make(map[sessionKey]poolBinding), until: make(map[cooldownScope]time.Time), latency: make(map[dispatchKey]time.Duration)}
 }
 
 func (r *poolRuntime) rank(plan []poolCandidate, id sessionKey, strategy string) {
@@ -145,8 +149,21 @@ func (run *routeExecution) visitPool(pool credentialPool, stream bool) (bool, er
 	runtime := run.plugin.pools
 	id := poolSession(run.request, run.body.body, pool.Alias)
 	plan := run.planPool(pool, accounts)
-	runtime.rank(plan, id, pool.Strategy)
 	path := []string{pool.Alias}
+	if pool.Strategy == "quota-pilot" {
+		ready := plan[:0]
+		for _, c := range plan {
+			if delay := runtime.wait(c); delay > 0 {
+				run.cooling(path, modelTarget{Provider: c.provider, Model: c.model}, delay)
+				continue
+			}
+			ready = append(ready, c)
+		}
+		plan = ready
+		plan = runtime.pilotPlan(plan, accounts, id, pool.Alias)
+	} else {
+		runtime.rank(plan, id, pool.Strategy)
+	}
 	tried := map[string]bool{}
 	for _, c := range plan {
 		if run.attempt >= pool.MaxAttempts {

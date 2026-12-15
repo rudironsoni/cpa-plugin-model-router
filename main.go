@@ -14,7 +14,7 @@ const (
 	pluginName = "Model Router"
 )
 
-var pluginVersion = "0.4.2+credential-pools.1"
+var pluginVersion = "0.4.2+credential-pools.2"
 
 type modelRouterPlugin struct {
 	config           routerConfig
