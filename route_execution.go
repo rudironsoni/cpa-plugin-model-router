@@ -37,6 +37,7 @@ type routeExecution struct {
 }
 
 type dispatchKey struct {
+	authID   string
 	provider string
 	model    string
 }
@@ -93,7 +94,12 @@ func (p *modelRouterPlugin) runRoute(ctx context.Context, request pluginapi.Exec
 			panic(recovered)
 		}
 	}()
-	succeeded, err := run.visit(route, nil, stream)
+	var succeeded bool
+	if pool, ok := p.config.Pools[routeKey(route.Alias)]; ok {
+		succeeded, err = run.visitPool(pool, stream)
+	} else {
+		succeeded, err = run.visit(route, nil, stream)
+	}
 	if succeeded || err != nil {
 		return err
 	}
@@ -101,7 +107,7 @@ func (p *modelRouterPlugin) runRoute(ctx context.Context, request pluginapi.Exec
 		return cooldownRouteError(route, run.retryAfter)
 	}
 	var detail string
-	if run.lastErr != nil {
+	if run.lastErr != nil && p.config.Pools[routeKey(route.Alias)].Alias == "" {
 		detail = run.lastErr.Error()
 	}
 	return newRouteError(http.StatusServiceUnavailable, "model_route_unavailable", route.Alias,
@@ -210,6 +216,10 @@ func (run *routeExecution) visitFamily(route modelRoute, path []string, member m
 }
 
 func (run *routeExecution) tryLeaf(route modelRoute, path []string, member, leaf modelTarget, stream bool) (bool, error) {
+	return run.dispatchLeaf(route, path, member, leaf, stream, nil)
+}
+
+func (run *routeExecution) dispatchLeaf(route modelRoute, path []string, member, leaf modelTarget, stream bool, candidate *poolCandidate) (bool, error) {
 	if err := run.ctx.Err(); err != nil {
 		return false, err
 	}
@@ -220,6 +230,9 @@ func (run *routeExecution) tryLeaf(route modelRoute, path []string, member, leaf
 	}
 	model := targetModel(run.requestedModel, leaf.Model)
 	key := dispatchKey{provider: leaf.Provider, model: model}
+	if candidate != nil {
+		key.authID = candidate.authID
+	}
 	event := activityEvent{Event: "dispatch", Path: path, Target: member.label(), Model: model, Provider: leaf.Provider}
 	if run.dispatched[key] {
 		event.Event, event.Reason = "skip", "already_dispatched"
@@ -233,6 +246,7 @@ func (run *routeExecution) tryLeaf(route modelRoute, path []string, member, leaf
 	started := time.Now()
 	request := hostRequest(run.request, run.body, model, stream)
 	request.ForcedProvider = leaf.Provider
+	request.AuthID = key.authID
 	request.CallerScope = executorMetadata(run.request, pluginapi.CallerScopeMetadataKey)
 	finish := run.plugin.attribution.beginDispatch(run.operation, run.root.Alias, request, run.request.Headers, run.attempt, run.traceID, run.callbackID, run.activity)
 	if stream {
@@ -270,7 +284,7 @@ func (run *routeExecution) tryLeaf(route modelRoute, path []string, member, leaf
 		return true, nil
 	}
 	retry := eligibleRouteFailure(err, run.policy)
-	if retry {
+	if retry && candidate == nil {
 		run.plugin.runtime.coolLeaf(route, leaf)
 	}
 	level := "debug"

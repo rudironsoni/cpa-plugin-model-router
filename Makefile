@@ -1,5 +1,5 @@
 PLUGIN_ID := model-router
-VERSION ?= 0.4.2
+VERSION ?= 0.4.2+credential-pools.1
 GOOS := $(shell go env GOOS)
 
 ifeq ($(GOOS),windows)
@@ -28,6 +28,7 @@ vet:
 	go vet ./...
 
 check: fmt-check test race vet
+	python3 -B -m unittest discover -s tools -v
 
 build:
 	mkdir -p dist

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -13,10 +14,12 @@ const (
 	pluginName = "Model Router"
 )
 
-var pluginVersion = "0.4.2"
+var pluginVersion = "0.4.2+credential-pools.1"
 
 type modelRouterPlugin struct {
 	config           routerConfig
+	pools            *poolRuntime
+	inventory        func() ([]poolAccount, error)
 	catalog          func() ([]catalogModel, error)
 	runtime          *routeRuntime
 	store            *usageStore
@@ -66,12 +69,21 @@ func newModelRouterPlugin(configYAML []byte, previous *modelRouterPlugin) (*mode
 		}
 	}
 	plugin := &modelRouterPlugin{config: cfg, catalog: hostModelCatalog, runtime: runtime, store: store, attribution: attribution, modelsDevFetcher: fetcher, priceSync: priceSync}
+	if len(cfg.Pools) > 0 {
+		plugin.inventory = hostPoolAccounts
+		plugin.pools = newPoolRuntime(time.Now)
+		if previous != nil && previous.pools != nil && reflect.DeepEqual(previous.config.Pools, cfg.Pools) && reflect.DeepEqual(previous.config.Approvals, cfg.Approvals) {
+			plugin.pools = previous.pools
+		}
+	}
 	metadata := pluginapi.Metadata{
 		Name:             pluginName,
 		Version:          pluginVersion,
 		Author:           "markhuangai",
-		GitHubRepository: "https://github.com/markhuangai/cpa-plugin-model-router",
+		GitHubRepository: "https://github.com/rudironsoni/cpa-plugin-model-router",
 		ConfigFields: []pluginapi.ConfigField{
+			{Name: "credential_pools", Type: pluginapi.ConfigFieldTypeArray, Description: "Credential-aware aliases with ordered models and session affinity."},
+			{Name: "pool_approvals", Type: pluginapi.ConfigFieldTypeArray, Description: "Qualified provider, credential, model and context limits."},
 			{Name: "routes", Type: pluginapi.ConfigFieldTypeArray, Description: "Logical model aliases backed by priority or weighted round-robin target pools."},
 			{Name: "data_path", Type: pluginapi.ConfigFieldTypeString, Description: "SQLite usage database path; defaults to model-router.db in the discovered CPA plugins directory."},
 			{Name: "retention_days", Type: pluginapi.ConfigFieldTypeInteger, Description: "Number of UTC days of usage aggregates and request details to retain (1-3650)."},

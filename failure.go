@@ -15,9 +15,11 @@ import (
 var statusPattern = regexp.MustCompile(`(?i)(?:status|http status|status_code)[^0-9]*(\d{3})`)
 
 type statusError struct {
-	status  int
-	code    string
-	message string
+	retryAfter       int
+	credentialScoped bool
+	status           int
+	code             string
+	message          string
 }
 
 func (err statusError) Error() string {

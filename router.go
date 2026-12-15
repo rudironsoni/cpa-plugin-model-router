@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -27,7 +29,11 @@ func (p *modelRouterPlugin) RegisterModels(_ context.Context, _ pluginapi.ModelR
 		return response, nil
 	}
 	response.Models = make([]pluginapi.ModelInfo, 0, len(p.config.Routes))
-	for _, route := range p.config.Routes {
+	routes := slices.Clone(p.config.Routes)
+	for _, key := range slices.Sorted(maps.Keys(p.config.Pools)) {
+		routes = append(routes, p.config.Pools[key].route())
+	}
+	for _, route := range routes {
 		alias := strings.TrimSpace(route.Alias)
 		response.Models = append(response.Models, pluginapi.ModelInfo{
 			ID:          alias,
@@ -44,6 +50,9 @@ func (p *modelRouterPlugin) RegisterModels(_ context.Context, _ pluginapi.ModelR
 
 func (p *modelRouterPlugin) matchingRoute(requestedModel string) (modelRoute, bool) {
 	requestedBase, _, _ := splitThinkingSuffix(requestedModel)
+	if pool, ok := p.config.Pools[routeKey(requestedBase)]; ok {
+		return pool.route(), true
+	}
 	for _, route := range p.config.Routes {
 		if strings.EqualFold(route.Alias, requestedBase) {
 			return route, true

@@ -30,6 +30,11 @@ func providerTargetLabel(provider, model string) string {
 }
 
 func hostModelCatalog() ([]catalogModel, error) {
+	creds, err := hostCredentials()
+	return registeredModels(pluginapi.HostAuthModelsResponse{Credentials: creds}), err
+}
+
+func hostCredentials() ([]pluginapi.HostAuthModels, error) {
 	data, err := callHost(pluginabi.MethodHostAuthModels, pluginapi.HostAuthModelsRequest{})
 	if err != nil {
 		return nil, err
@@ -38,7 +43,7 @@ func hostModelCatalog() ([]catalogModel, error) {
 	if err := json.Unmarshal(data, &inventory); err != nil {
 		return nil, err
 	}
-	return registeredModels(inventory), nil
+	return inventory.Credentials, nil
 }
 
 func registeredModels(inventory pluginapi.HostAuthModelsResponse) []catalogModel {

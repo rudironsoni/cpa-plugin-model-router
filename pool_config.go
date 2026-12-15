@@ -33,6 +33,7 @@ type poolTarget struct {
 	Models        []string `yaml:"models"`
 	Priority      int      `yaml:"priority,omitempty"`
 	Bucket        string   `yaml:"bucket,omitempty"`
+	DedupKey      string   `yaml:"dedup_key,omitempty"`
 	QualifiedOnly bool     `yaml:"qualified_only,omitempty"`
 	Native        bool     `yaml:"native,omitempty"`
 }
@@ -111,12 +112,17 @@ func validatePool(p credentialPool) error {
 	if len(p.Targets) == 0 {
 		return fmt.Errorf("at least one target is required")
 	}
+	mode := map[[2]string]bool{}
 	for i := range p.Targets {
 		t := &p.Targets[i]
 		t.Provider = routeKey(t.Provider)
 		t.AuthIndex = strings.TrimSpace(t.AuthIndex)
 		t.RequiresModel = strings.TrimSpace(t.RequiresModel)
 		t.Bucket = strings.TrimSpace(t.Bucket)
+		t.DedupKey = strings.TrimSpace(t.DedupKey)
+		if t.DedupKey != "" && len(t.Models) != 1 {
+			return fmt.Errorf("targets[%d]: dedup_key requires exactly one model", i)
+		}
 		if t.Provider == "" || t.Provider == pluginID || len(t.Models) == 0 {
 			return fmt.Errorf("targets[%d]: expected an upstream provider and nonempty models", i)
 		}
@@ -129,6 +135,11 @@ func validatePool(p credentialPool) error {
 			if model == "" || seen[model] {
 				return fmt.Errorf("targets[%d].models[%d]: blank or duplicate model", i, j)
 			}
+			key := [2]string{t.Provider, model}
+			if native, ok := mode[key]; ok && native != t.Native {
+				return fmt.Errorf("targets[%d]: cannot mix native and pinned selection for the same provider and model", i)
+			}
+			mode[key] = t.Native
 			seen[model] = true
 			t.Models[j] = model
 		}

@@ -75,9 +75,11 @@ type abiEnvelope struct {
 }
 
 type abiError struct {
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	HTTPStatus int    `json:"http_status,omitempty"`
+	RetryAfterSeconds int    `json:"retry_after_seconds,omitempty"`
+	CredentialScoped  bool   `json:"credential_scoped,omitempty"`
+	Code              string `json:"code"`
+	Message           string `json:"message"`
+	HTTPStatus        int    `json:"http_status,omitempty"`
 }
 
 type lifecycleRequest struct {
@@ -268,7 +270,7 @@ func handleModelRouterABIMethod(ctx context.Context, method string, request []by
 			return nil, fmt.Errorf("decode management.handle request: %w", err)
 		}
 		path := strings.TrimRight(strings.TrimSpace(rpcRequest.Path), "/")
-		if path == modelRouterDashboardPath || path == modelRouterValidationPath {
+		if path == modelRouterDashboardPath {
 			return okEnvelope(handleModelRouterManagement(nil, rpcRequest.ManagementRequest))
 		}
 	}
@@ -465,7 +467,7 @@ func callHost(method string, payload any) (json.RawMessage, error) {
 		if envelope.Error == nil {
 			return nil, fmt.Errorf("host callback %s failed", method)
 		}
-		return nil, statusError{status: envelope.Error.HTTPStatus, code: envelope.Error.Code, message: strings.TrimSpace(envelope.Error.Message)}
+		return nil, statusError{retryAfter: envelope.Error.RetryAfterSeconds, credentialScoped: envelope.Error.CredentialScoped, status: envelope.Error.HTTPStatus, code: envelope.Error.Code, message: strings.TrimSpace(envelope.Error.Message)}
 	}
 	if callCode != 0 {
 		return nil, fmt.Errorf("host callback %s returned code=%d", method, int(callCode))

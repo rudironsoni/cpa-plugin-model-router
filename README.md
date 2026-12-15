@@ -1,6 +1,8 @@
 # CPA Model Router
 
-[![test](https://github.com/markhuangai/cpa-plugin-model-router/actions/workflows/test.yml/badge.svg)](https://github.com/markhuangai/cpa-plugin-model-router/actions/workflows/test.yml)
+**Credential pools fork** · [Build, configuration, qualification and routing behavior](CREDENTIAL_POOLS.md). Build this fork locally for credential-aware multi-model routing. The release links and store instructions below refer to upstream.
+
+[![test](https://github.com/rudironsoni/cpa-plugin-model-router/actions/workflows/test.yml/badge.svg)](https://github.com/rudironsoni/cpa-plugin-model-router/actions/workflows/test.yml)
 [![release](https://github.com/markhuangai/cpa-plugin-model-router/actions/workflows/release.yml/badge.svg)](https://github.com/markhuangai/cpa-plugin-model-router/actions/workflows/release.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
