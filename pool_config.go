@@ -101,7 +101,7 @@ func validatePool(p credentialPool) error {
 		return fmt.Errorf("alias must be nonempty, without a thinking suffix, and distinct from the claude-sonnet-5 classifier")
 	}
 	switch p.Strategy {
-	case "quota-pilot", "quality-first", "quota-aware", "latency-first":
+	case "quota-optimized", "quota-pilot", "quality-first", "quota-aware", "latency-first":
 	default:
 		return fmt.Errorf("unsupported strategy %q", p.Strategy)
 	}

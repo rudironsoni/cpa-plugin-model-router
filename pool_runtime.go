@@ -11,6 +11,8 @@ import (
 // All state is per plugin instance. Never hold the lock over a host call.
 type poolRuntime struct {
 	pilot          pilotCache
+	allocation     allocationStats
+	waits          map[providerTurn]int
 	rotations      map[string]*providerRotation
 	pilotMatches   int
 	pilotAvailable bool
@@ -150,7 +152,7 @@ func (run *routeExecution) visitPool(pool credentialPool, stream bool) (bool, er
 	id := poolSession(run.request, run.body.body, pool.Alias)
 	plan := run.planPool(pool, accounts)
 	path := []string{pool.Alias}
-	if pool.Strategy == "quota-pilot" {
+	if pool.Strategy == "quota-pilot" || pool.Strategy == "quota-optimized" {
 		ready := plan[:0]
 		for _, c := range plan {
 			if delay := runtime.wait(c); delay > 0 {
@@ -159,8 +161,7 @@ func (run *routeExecution) visitPool(pool credentialPool, stream bool) (bool, er
 			}
 			ready = append(ready, c)
 		}
-		plan = ready
-		plan = runtime.pilotPlan(plan, accounts, id, pool.Alias)
+		plan = runtime.pilotPlan(ready, accounts, id, pool)
 	} else {
 		runtime.rank(plan, id, pool.Strategy)
 	}

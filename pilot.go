@@ -27,10 +27,19 @@ type pilotAccount struct {
 		Until time.Time `json:"until"`
 	} `json:"rest"`
 }
-type pilotRanks map[pilotKey]pilotAccount
+type pilotSnapshot struct {
+	expires time.Time
+	ranks   map[pilotKey]pilotAccount
+	mode    string
+	rows    map[pilotKey][]allocationRow
+}
 
-func decodePilot(r io.Reader, now time.Time) (pilotRanks, error) {
+func decodePilot(r io.Reader, now time.Time) (*pilotSnapshot, error) {
 	var doc struct {
+		Allocation struct {
+			Mode string          `json:"mode"`
+			Rows []allocationRow `json:"rows"`
+		} `json:"allocation"`
 		Schema    int       `json:"schema_version"`
 		Generated time.Time `json:"generated_at"`
 		Providers map[string]struct {
@@ -43,7 +52,7 @@ func decodePilot(r io.Reader, now time.Time) (pilotRanks, error) {
 	if doc.Schema != 1 || doc.Providers == nil || now.Sub(doc.Generated) > time.Minute || doc.Generated.Sub(now) > time.Minute {
 		return nil, errors.New("invalid or stale Quota Pilot snapshot")
 	}
-	ranks := make(pilotRanks)
+	ranks := make(map[pilotKey]pilotAccount)
 	for provider, p := range doc.Providers {
 		for _, a := range p.Credentials {
 			if a.Index != "" && a.Order > 0 {
@@ -51,10 +60,24 @@ func decodePilot(r io.Reader, now time.Time) (pilotRanks, error) {
 			}
 		}
 	}
-	return ranks, nil
+	snapshot := &pilotSnapshot{ranks: ranks, expires: doc.Generated.Add(time.Minute)}
+	if doc.Allocation.Mode == "active" || doc.Allocation.Mode == "shadow" {
+		snapshot.rows = make(map[pilotKey][]allocationRow)
+		for _, row := range doc.Allocation.Rows {
+			if row.Provider == "" || row.Index == "" {
+				continue
+			}
+			key := pilotKey{row.Provider, row.Index}
+			snapshot.rows[key] = append(snapshot.rows[key], row)
+		}
+		if len(snapshot.rows) > 0 {
+			snapshot.mode = doc.Allocation.Mode
+		}
+	}
+	return snapshot, nil
 }
 
-func fetchPilot() (pilotRanks, error) {
+func fetchPilot() (*pilotSnapshot, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -82,12 +105,12 @@ func fetchPilot() (pilotRanks, error) {
 
 type pilotCache struct {
 	mu    sync.Mutex
-	load  func() (pilotRanks, error)
-	ranks pilotRanks
+	load  func() (*pilotSnapshot, error)
+	ranks *pilotSnapshot
 	next  time.Time
 }
 
-func (c *pilotCache) get(now time.Time) pilotRanks {
+func (c *pilotCache) get(now time.Time) *pilotSnapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if now.Before(c.next) {
@@ -99,18 +122,30 @@ func (c *pilotCache) get(now time.Time) pilotRanks {
 		ranks = nil
 		c.next = now.Add(5 * time.Second)
 	}
+	if ranks != nil && !ranks.expires.IsZero() && ranks.expires.Before(c.next) {
+		c.next = ranks.expires
+	}
 	c.ranks = ranks
 	return ranks
 }
 
-func (r *poolRuntime) pilotPlan(plan []poolCandidate, accounts []poolAccount, id sessionKey, alias string) []poolCandidate {
+func (r *poolRuntime) pilotPlan(plan []poolCandidate, accounts []poolAccount, id sessionKey, pool credentialPool) []poolCandidate {
+	alias := pool.Alias
 	now := r.now()
 	snapshot := r.pilot.get(now)
 	orders := map[string]int{}
 	blocked := map[string]bool{}
 	reserve := map[string]bool{}
+	matches := 0
 	for _, a := range accounts {
-		q, ok := snapshot[pilotKey{routeKey(a.Provider), a.AuthIndex}]
+		if snapshot == nil {
+			break
+		}
+		key := pilotKey{routeKey(a.Provider), a.AuthIndex}
+		q, ok := snapshot.ranks[key]
+		if ok || (pool.Strategy == "quota-optimized" && len(snapshot.rows[key]) > 0) {
+			matches++
+		}
 		if !ok {
 			continue
 		}
@@ -151,9 +186,18 @@ func (r *poolRuntime) pilotPlan(plan []poolCandidate, accounts []poolAccount, id
 		var fallback providerRotation
 		fallback.order(last, dispatchKey{}, orders)
 	}
-	r.pilotMatches = len(orders)
+	r.pilotMatches = matches
 	r.pilotAvailable = snapshot != nil
-	return append(normal, last...)
+	baseline := append(normal, last...)
+	if pool.Strategy != "quota-optimized" {
+		return baseline
+	}
+	r.allocation.mode = "fallback"
+	if snapshot == nil || snapshot.mode == "" {
+		return baseline
+	}
+	recommendation := r.optimize(snapshot, baseline, sticky, reserve, alias)
+	return r.allocation.selectPlan(snapshot.mode, baseline, recommendation)
 }
 
 func (r *poolRuntime) pilotStatus() map[string]any {
@@ -162,5 +206,7 @@ func (r *poolRuntime) pilotStatus() map[string]any {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return map[string]any{"last_read_ok": r.pilotAvailable, "matched_accounts": r.pilotMatches}
+	status := map[string]any{"last_read_ok": r.pilotAvailable, "matched_accounts": r.pilotMatches}
+	r.allocation.addStatus(status)
+	return status
 }

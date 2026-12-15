@@ -57,6 +57,7 @@ func hostPoolAccounts() ([]poolAccount, error) {
 }
 
 type poolCandidate struct {
+	authIndex string
 	dispatchKey
 	bucket          string
 	dedupKey        string
@@ -130,7 +131,7 @@ func (run *routeExecution) planPool(pool credentialPool, accounts []poolAccount)
 				if !slices.Contains(a.Models, m) || (t.QualifiedOnly && !approved[[3]string{t.Provider, a.AuthIndex, m}]) {
 					continue
 				}
-				c := poolCandidate{dispatchKey: dispatchKey{provider: t.Provider, authID: a.ID, model: m}, priority: t.Priority, order: order, recent: a.recent, bucket: t.Bucket, dedupKey: t.DedupKey}
+				c := poolCandidate{authIndex: a.AuthIndex, dispatchKey: dispatchKey{provider: t.Provider, authID: a.ID, model: m}, priority: t.Priority, order: order, recent: a.recent, bucket: t.Bucket, dedupKey: t.DedupKey}
 				if t.Native {
 					c.authID = ""
 				}
