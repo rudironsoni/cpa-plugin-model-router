@@ -38,6 +38,10 @@ type poolTarget struct {
 	Native        bool     `yaml:"native,omitempty"`
 }
 
+func (t poolTarget) requiresPin() bool {
+	return t.AuthIndex != "" || t.RequiresModel != "" || t.QualifiedOnly || t.Bucket != ""
+}
+
 type poolApproval struct {
 	Provider      string `yaml:"provider"`
 	AuthIndex     string `yaml:"auth_index" json:"-"`
@@ -126,7 +130,7 @@ func validatePool(p credentialPool) error {
 		if t.Provider == "" || t.Provider == pluginID || len(t.Models) == 0 {
 			return fmt.Errorf("targets[%d]: expected an upstream provider and nonempty models", i)
 		}
-		if t.Native && (t.AuthIndex != "" || t.RequiresModel != "" || t.QualifiedOnly || t.Bucket != "") {
+		if t.Native && t.requiresPin() {
 			return fmt.Errorf("targets[%d]: native cannot enforce auth_index, requires_model, qualified_only or bucket", i)
 		}
 		seen := make(map[string]bool, len(t.Models))

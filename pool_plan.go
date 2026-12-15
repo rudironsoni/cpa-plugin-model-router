@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
@@ -69,13 +70,17 @@ type poolCandidate struct {
 type sessionKey [32]byte
 
 func poolSession(req pluginapi.ExecutorRequest, body []byte, alias string) sessionKey {
-	id, parent, agent := session.ClaudeMetadataIdentities(body)
-	id = firstNonEmpty(id, req.Headers.Get("X-Claude-Code-Session-Id"), req.Headers.Get("X-Session-Id"), req.Headers.Get("Session-Id"), executorMetadata(req, "canonical_session_id"), session.DerivedID(req.Metadata))
+	info, _ := session.ExtractSessionInfo(req.Headers, body, req.Metadata)
+	// An account alone cannot distinguish simultaneous conversations.
+	if strings.HasPrefix(info.SessionID, "user:") {
+		info.SessionID = ""
+	}
+	id := firstNonEmpty(info.SessionID, executorMetadata(req, "canonical_session_id"), session.DerivedID(req.Metadata))
 	if id == "" {
 		return sessionKey{}
 	}
 	caller := firstNonEmpty(executorMetadata(req, pluginapi.CallerScopeMetadataKey), clientCredential(req.Headers))
-	raw, _ := json.Marshal([]string{caller, alias, id, parent, agent})
+	raw, _ := json.Marshal([]string{caller, alias, id, info.ParentSessionID, info.AgentName})
 	return sha256.Sum256(raw)
 }
 
