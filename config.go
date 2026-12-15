@@ -71,6 +71,9 @@ type routerConfig struct {
 	DataPath           string
 	RetentionDays      int
 	Routes             []modelRoute
+	Pools              map[string]credentialPool
+	Approvals          []poolApproval
+	disabledPools      map[string]credentialPool // Retained for dashboard validation while routing is off.
 	FallbackOnStatus   []int
 	NoFallbackOnStatus []int
 }
@@ -93,14 +96,16 @@ type fallbackConfigYAML struct {
 }
 
 type routerConfigYAML struct {
-	Enabled       *bool               `yaml:"enabled,omitempty"`
-	Priority      int                 `yaml:"priority,omitempty"`
-	Store         yaml.Node           `yaml:"store,omitempty"`
-	DataPath      string              `yaml:"data_path,omitempty"`
-	RetentionDays *int                `yaml:"retention_days,omitempty"`
-	Routes        *[]modelRouteYAML   `yaml:"routes,omitempty"`
-	LegacyRoutes  *[]modelRouteYAML   `yaml:"model-routes,omitempty"`
-	Fallback      *fallbackConfigYAML `yaml:"fallback,omitempty"`
+	Enabled       *bool                `yaml:"enabled,omitempty"`
+	Priority      int                  `yaml:"priority,omitempty"`
+	Store         yaml.Node            `yaml:"store,omitempty"`
+	DataPath      string               `yaml:"data_path,omitempty"`
+	RetentionDays *int                 `yaml:"retention_days,omitempty"`
+	Routes        *[]modelRouteYAML    `yaml:"routes,omitempty"`
+	Pools         []credentialPoolYAML `yaml:"credential_pools,omitempty"`
+	Approvals     []poolApproval       `yaml:"pool_approvals,omitempty"`
+	LegacyRoutes  *[]modelRouteYAML    `yaml:"model-routes,omitempty"`
+	Fallback      *fallbackConfigYAML  `yaml:"fallback,omitempty"`
 }
 
 func decodeRouterConfig(raw []byte) (routerConfig, error) {
@@ -189,6 +194,16 @@ func decodeRouterConfig(raw []byte) (routerConfig, error) {
 	if err := validateGroupGraph(routes, aliases); err != nil {
 		return routerConfig{}, err
 	}
+	pools, err := decodePools(wire.Pools)
+	if err != nil {
+		return routerConfig{}, err
+	}
+	if err := validatePoolRoutes(pools, routes); err != nil {
+		return routerConfig{}, err
+	}
+	if err := normalizeApprovals(wire.Approvals); err != nil {
+		return routerConfig{}, err
+	}
 	var fallbackOnStatus []int
 	var noFallbackOnStatus []int
 	if wire.Fallback != nil {
@@ -208,14 +223,19 @@ func decodeRouterConfig(raw []byte) (routerConfig, error) {
 	if err := validateFallbackStatuses(fallbackOnStatus, noFallbackOnStatus); err != nil {
 		return routerConfig{}, err
 	}
+	var disabledPools map[string]credentialPool
 	if !enabled {
 		routes = nil
+		disabledPools, pools = pools, nil
 	}
 	return routerConfig{
 		Enabled:            enabled,
 		DataPath:           absoluteDataPath,
 		RetentionDays:      retentionDays,
 		Routes:             routes,
+		Pools:              pools,
+		disabledPools:      disabledPools,
+		Approvals:          wire.Approvals,
 		FallbackOnStatus:   fallbackOnStatus,
 		NoFallbackOnStatus: noFallbackOnStatus,
 	}, nil

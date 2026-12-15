@@ -53,6 +53,7 @@ type modelRouterValidationRequest struct {
 func modelRouterManagementRegistration() managementRegistrationResponse {
 	return managementRegistrationResponse{
 		Routes: []managementRoute{
+			{Method: http.MethodGet, Path: "/plugins/" + pluginID + "/pools", Description: "Read credential pool summaries without credential identifiers."},
 			{Method: http.MethodPost, Path: "/plugins/" + pluginID + "/validate", Description: "Validate Model Router configuration before saving it."},
 			{Method: http.MethodGet, Path: "/plugins/" + pluginID + "/catalog", Description: "Read registered CPA provider and model pairs."},
 			{Method: http.MethodGet, Path: "/plugins/" + pluginID + "/activity", Description: "List live or historical routing activity."},
@@ -82,6 +83,16 @@ func handleModelRouterManagement(plugin *modelRouterPlugin, request pluginapi.Ma
 		return handleUsageManagement(plugin, path, request)
 	}
 	switch path {
+	case modelRouterManagementPath + "/pools":
+		if request.Method != http.MethodGet {
+			return usageMethodNotAllowed(http.MethodGet)
+		}
+		if plugin == nil {
+			return modelRouterJSONResponse(http.StatusServiceUnavailable, map[string]string{"error": "pools_unavailable"})
+		}
+		return modelRouterJSONResponse(http.StatusOK, map[string]any{
+			"enabled": plugin.config.Enabled, "pools": plugin.config.poolSummaries(), "approval_count": len(plugin.config.Approvals),
+		})
 	case modelRouterManagementPath + "/catalog":
 		if request.Method != http.MethodGet {
 			return usageMethodNotAllowed(http.MethodGet)
@@ -128,7 +139,11 @@ func handleModelRouterManagement(plugin *modelRouterPlugin, request pluginapi.Ma
 				"message": "validation only supports POST",
 			})
 		}
-		return validateModelRouterManagementConfig(request.Body)
+		var pools map[string]credentialPool
+		if plugin != nil {
+			pools = plugin.config.configuredPools()
+		}
+		return validateModelRouterManagementConfig(request.Body, pools)
 	default:
 		return modelRouterJSONResponse(http.StatusNotFound, map[string]any{
 			"error":   "not_found",
@@ -184,7 +199,7 @@ func handleActivityManagement(plugin *modelRouterPlugin, request pluginapi.Manag
 	return modelRouterJSONResponse(http.StatusOK, page)
 }
 
-func validateModelRouterManagementConfig(body []byte) pluginapi.ManagementResponse {
+func validateModelRouterManagementConfig(body []byte, pools map[string]credentialPool) pluginapi.ManagementResponse {
 	if len(body) > maxManagementRequestBytes {
 		return modelRouterJSONResponse(http.StatusRequestEntityTooLarge, map[string]any{
 			"valid":   false,
@@ -198,14 +213,8 @@ func validateModelRouterManagementConfig(body []byte) pluginapi.ManagementRespon
 			"valid": false, "error": "invalid_request", "message": err.Error(),
 		})
 	}
-	enabled := true
-	if request.Enabled != nil {
-		enabled = *request.Enabled
-	}
-	wire := struct {
-		Enabled bool             `yaml:"enabled"`
-		Routes  []modelRouteYAML `yaml:"routes"`
-	}{Enabled: enabled, Routes: request.Routes}
+	// Validate the full route graph even if the dashboard is also disabling routing.
+	wire := routerConfigYAML{Routes: &request.Routes}
 	raw, err := yaml.Marshal(wire)
 	if err != nil {
 		return modelRouterJSONResponse(http.StatusInternalServerError, map[string]any{
@@ -214,7 +223,11 @@ func validateModelRouterManagementConfig(body []byte) pluginapi.ManagementRespon
 			"message": err.Error(),
 		})
 	}
-	if _, err := decodeRouterConfig(raw); err != nil {
+	candidate, err := decodeRouterConfig(raw)
+	if err == nil {
+		err = validatePoolRoutes(pools, candidate.Routes)
+	}
+	if err != nil {
 		return modelRouterJSONResponse(http.StatusBadRequest, map[string]any{
 			"valid":   false,
 			"error":   "invalid_config",
