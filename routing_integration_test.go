@@ -23,6 +23,94 @@ import (
 	"time"
 )
 
+func TestCredentialPoolsWithCLIProxyAPI(t *testing.T) {
+	const routes = `
+      credential_pools:
+        - alias: claude-sonnet-5-5
+          strategy: quality-first
+          cooldown_seconds: 90
+          targets:
+            - provider: openai-compatible-west
+              models: [broken, sibling]
+        - alias: partial-pool
+          strategy: quality-first
+          cooldown_seconds: 90
+          targets:
+            - provider: openai-compatible-east
+              models: [partial, shared]
+`
+	// The host may register the west keys in either order. Rate-limit the first
+	// credential it uses on both models and accept the other credential.
+	var mu sync.Mutex
+	var first string
+	var attempts []string
+	fixture := newRoutingFixtureWithLimit(t, routes, func(connection, model, auth string) bool {
+		if connection != "west" {
+			return false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if auth != "Bearer sk-fixture-west-auth" && auth != "Bearer sk-fixture-west-auth-alt" {
+			t.Error("unexpected west fixture credential")
+			return true
+		}
+		if first == "" {
+			first = auth
+		}
+		if first == auth {
+			attempts = append(attempts, "A/"+model)
+			return true
+		}
+		attempts = append(attempts, "B/"+model)
+		return false
+	})
+	observed := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(attempts)
+	}
+	post := func() {
+		t.Helper()
+		const body = `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"fixture"}],"max_tokens":40,"metadata":{"user_id":"user_fixture_account_fixture_session_69a0ea26-99b7-4e8d-a5a2-f7ad17252dc5"}}`
+		req, err := http.NewRequest(http.MethodPost, fixture.baseURL+"/v1/messages", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Api-Key", "local-test-key")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Anthropic-Version", "2023-06-01")
+		req.Header.Set("X-Session-Id", "69a0ea26-99b7-4e8d-a5a2-f7ad17252dc5")
+		res, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var msg struct {
+			Model   string `json:"model"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&msg); err != nil || res.StatusCode != http.StatusOK || msg.Model != "claude-sonnet-5-5" || len(msg.Content) != 1 || msg.Content[0].Text != "fixture" {
+			t.Fatalf("Messages API status=%d decoded=%+v err=%v attempts=%v", res.StatusCode, msg, err, observed())
+		}
+	}
+	post()
+	got := observed()
+	if len(got) != 3 || got[0] != "A/broken" || got[1] != "A/sibling" || (got[2] != "B/broken" && got[2] != "B/sibling") {
+		t.Fatalf("expected model fallback before credential fallback, got %v", got)
+	}
+	post()
+	if next := observed(); len(next) != 4 || next[3] != got[2] {
+		t.Fatalf("follow-up should reuse %s without more attempts, got %v", got[2], next)
+	}
+	before := len(fixture.calls())
+	status, body := postSmokeChatResponse(t, fixture.baseURL, "partial-pool", true)
+	if calls := fixture.calls()[before:]; status != http.StatusOK || !strings.Contains(body, "first token") || !slices.Equal(calls, []string{"east/partial"}) {
+		t.Fatalf("interrupted stream status=%d calls=%v body=%q", status, calls, body)
+	}
+}
+
 func TestQualifiedRoutingWithCLIProxyAPI(t *testing.T) {
 	fixture := newRoutingFixture(t, qualifiedFixtureRoutes)
 	var catalog struct {
@@ -441,6 +529,11 @@ type routingFixture struct {
 
 func newRoutingFixture(t *testing.T, routes string) *routingFixture {
 	t.Helper()
+	return newRoutingFixtureWithLimit(t, routes, nil)
+}
+
+func newRoutingFixtureWithLimit(t *testing.T, routes string, limit func(connection, model, authorization string) bool) *routingFixture {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("native fixtures use Unix")
 	}
@@ -498,7 +591,8 @@ func newRoutingFixture(t *testing.T, routes string) *routingFixture {
 				return
 			}
 		}
-		if connection == "east" && (body.Model == "broken" || (len(body.Messages) > 0 && body.Messages[0].Content == "dashboard fixture fail east")) {
+		eastFailure := connection == "east" && (body.Model == "broken" || (len(body.Messages) > 0 && body.Messages[0].Content == "dashboard fixture fail east"))
+		if eastFailure || (limit != nil && limit(connection, body.Model, r.Header.Get("Authorization"))) {
 			http.Error(w, `{"error":{"code":"rate_limit","message":"fixture limit"}}`, http.StatusTooManyRequests)
 			return
 		}
