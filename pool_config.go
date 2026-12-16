@@ -177,6 +177,9 @@ func validatePoolRoutes(pools map[string]credentialPool, routes []modelRoute) er
 				// The host skips this router on a nested dispatch. The exact
 				// primary must also exist in the selected provider's catalog.
 				if index == 0 && m == p.Alias {
+					if t.Native && p.Strategy == "quota-optimized" {
+						return fmt.Errorf("credential pool %q: quota-optimized OAuth primary requires pinned credential selection", p.Alias)
+					}
 					continue
 				}
 				base, _, _ := splitThinkingSuffix(m)

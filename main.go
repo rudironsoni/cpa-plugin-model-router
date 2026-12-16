@@ -19,6 +19,7 @@ var pluginVersion = "0.4.2+credential-pools.3"
 type modelRouterPlugin struct {
 	config           routerConfig
 	pools            *poolRuntime
+	aliases          aliasSources
 	inventory        func() ([]poolAccount, error)
 	catalog          func() ([]catalogModel, error)
 	runtime          *routeRuntime
@@ -71,6 +72,7 @@ func newModelRouterPlugin(configYAML []byte, previous *modelRouterPlugin) (*mode
 	plugin := &modelRouterPlugin{config: cfg, catalog: hostModelCatalog, runtime: runtime, store: store, attribution: attribution, modelsDevFetcher: fetcher, priceSync: priceSync}
 	if len(cfg.Pools) > 0 {
 		plugin.inventory = hostPoolAccounts
+		plugin.aliases = hostAliasSources()
 		plugin.pools = newPoolRuntime(time.Now)
 		if previous != nil && previous.pools != nil && reflect.DeepEqual(previous.config.Pools, cfg.Pools) && reflect.DeepEqual(previous.config.Approvals, cfg.Approvals) {
 			plugin.pools = previous.pools

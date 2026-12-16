@@ -78,6 +78,15 @@ func decodePilot(r io.Reader, now time.Time) (*pilotSnapshot, error) {
 }
 
 func fetchPilot() (*pilotSnapshot, error) {
+	body, err := managementRead(pilotEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return decodePilot(io.LimitReader(body, 8<<20), time.Now())
+}
+
+func managementRead(endpoint string) (io.ReadCloser, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -86,7 +95,7 @@ func fetchPilot() (*pilotSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodGet, pilotEndpoint, nil)
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -96,11 +105,11 @@ func fetchPilot() (*pilotSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, errors.New("Quota Pilot unavailable")
+		res.Body.Close()
+		return nil, errors.New("management endpoint unavailable")
 	}
-	return decodePilot(io.LimitReader(res.Body, 8<<20), time.Now())
+	return res.Body, nil
 }
 
 type pilotCache struct {

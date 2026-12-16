@@ -187,6 +187,14 @@ func (run *routeExecution) visitPool(pool credentialPool, stream bool) (bool, er
 			run.cooling(path, leaf, delay)
 			continue
 		}
+		// A different target may have spent seconds retrying since planning.
+		if c.published != "" {
+			current := run.plugin.aliases.resolver(c.published)
+			i := slices.IndexFunc(accounts, func(a poolAccount) bool { return a.ID == c.authID && a.AuthIndex == c.authIndex })
+			if i < 0 || current(accounts[i]) != c.model {
+				continue
+			}
+		}
 		started := time.Now()
 		attempts := run.attempt
 		ok, err := run.dispatchLeaf(run.root, path, leaf, leaf, stream, &c)

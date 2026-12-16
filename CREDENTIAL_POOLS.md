@@ -42,7 +42,11 @@ pool_approvals: []
 
 For a provider with a native alias, the first model in a target may be the exact pool alias. For example, with a native mapping from `primary-chat` to `primary-source`, use `models: [primary-chat, shared]` in the `primary-chat` pool. The gateway resolves the first entry on the selected provider. The plugin can still try `shared` after a retryable failure before output. The provider catalog must advertise the alias.
 
-Keep physical model names when quota scores or approvals are keyed to those names. The plugin cannot infer the physical model from an alias in the host catalog. A native alias can also remain callable when the plugin is disabled. Apply provider restrictions in the gateway before enabling a native alias.
+For a first entry equal to the pool alias, `quota-optimized` or `qualified_only` uses the physical OAuth model for scoring, approval, cooldown and deduplication. Keep physical IDs in approval records and sibling targets. The host receives the published alias and the selected credential. This requires pinned selection. Do not set `native: true` on this optimized primary.
+
+CLIProxyAPI 8.1.27 lists only published IDs. For these primaries, the plugin calls `host.auth.get` for each matching credential. This callback exposes the complete credential JSON to the plugin in memory. It reads only the index and alias metadata, clears the response buffers and does not persist the record. Use only with a trusted plugin. Channel lookup uses the same local management key and loopback address as Quota Pilot for `GET /v0/management/oauth-model-alias`. An account rule takes precedence. An unreadable account, conflicting rules or an unresolved source excludes the primary. Keep explicit physical targets for runtime-only credentials and plugin-generated aliases.
+
+The plugin checks the source again before dispatch. Host reload and execution are separate operations. Drain traffic during mapping changes to avoid a race with host reload. A native alias can also remain callable when the plugin is disabled. Apply provider restrictions in the gateway before enabling a native alias.
 
 ## Selection
 

@@ -232,6 +232,9 @@ func (run *routeExecution) dispatchLeaf(route modelRoute, path []string, member,
 	key := dispatchKey{provider: leaf.Provider, model: model}
 	if candidate != nil {
 		key.authID = candidate.authID
+		if candidate.published != "" {
+			model = targetModel(run.requestedModel, candidate.published)
+		}
 	}
 	event := activityEvent{Event: "dispatch", Path: path, Target: member.label(), Model: model, Provider: leaf.Provider}
 	if run.dispatched[key] {

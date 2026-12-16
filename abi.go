@@ -460,6 +460,9 @@ func callHost(method string, payload any) (json.RawMessage, error) {
 		return nil, fmt.Errorf("host callback %s returned no response, code=%d", method, int(callCode))
 	}
 	var envelope abiEnvelope
+	if method == pluginabi.MethodHostAuthGet {
+		defer func() { clear(rawResponse); clear(envelope.Result) }()
+	}
 	if err := json.Unmarshal(rawResponse, &envelope); err != nil {
 		return nil, fmt.Errorf("decode host callback %s envelope: %w", method, err)
 	}
