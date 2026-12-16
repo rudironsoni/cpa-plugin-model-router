@@ -173,7 +173,12 @@ func validatePoolRoutes(pools map[string]credentialPool, routes []modelRoute) er
 	}
 	for _, p := range pools {
 		for _, t := range p.Targets {
-			for _, m := range t.Models {
+			for index, m := range t.Models {
+				// The host skips this router on a nested dispatch. The exact
+				// primary must also exist in the selected provider's catalog.
+				if index == 0 && m == p.Alias {
+					continue
+				}
 				base, _, _ := splitThinkingSuffix(m)
 				key := routeKey(base)
 				if _, exists := pools[key]; exists || aliases[key] {

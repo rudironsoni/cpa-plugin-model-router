@@ -38,6 +38,12 @@ credential_pools:
 pool_approvals: []
 ```
 
+## Native primary and model fallback
+
+For a provider with a native alias, the first model in a target may be the exact pool alias. For example, with a native mapping from `primary-chat` to `primary-source`, use `models: [primary-chat, shared]` in the `primary-chat` pool. The gateway resolves the first entry on the selected provider. The plugin can still try `shared` after a retryable failure before output. The provider catalog must advertise the alias.
+
+Keep physical model names when quota scores or approvals are keyed to those names. The plugin cannot infer the physical model from an alias in the host catalog. A native alias can also remain callable when the plugin is disabled. Apply provider restrictions in the gateway before enabling a native alias.
+
 ## Selection
 
 Use the gateway's OAuth Model Aliases editor for a one-to-one mapping. Keep that alias out of credential pools. For a single unrestricted `quality-first` target with one model, the router now delegates credential choice, retries, cooldowns and affinity to CLIProxyAPI in one host call. Account filters, qualification, quota buckets and model-aware strategies keep their pool policy.

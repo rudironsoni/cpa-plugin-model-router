@@ -708,7 +708,7 @@ openai-compatibility:
     prefix: east
     base-url: %q
     api-key-entries: [{api-key: "sk-fixture-east-auth"}]
-    models: [{name: shared}, {name: broken}, {name: partial}, {name: detach}, {name: dashboard-e2e-model-a}]
+    models: [{name: primary-source, alias: primary-chat}, {name: shared}, {name: broken}, {name: partial}, {name: detach}, {name: dashboard-e2e-model-a}]
   - name: west
     prefix: west
     base-url: %q
@@ -925,5 +925,20 @@ func TestPilotRotationWithCLIProxyAPI(t *testing.T) {
 	}
 	if calls := fixture.calls(); !slices.Equal(calls, []string{"west/shared", "west/shared", "east/shared", "east/shared", "west/shared"}) {
 		t.Fatal(calls)
+	}
+}
+
+func TestNativePrimaryWithCLIProxyAPI(t *testing.T) {
+	f := newRoutingFixtureWithLimit(t, `
+      credential_pools:
+        - alias: primary-chat
+          targets:
+            - provider: openai-compatible-east
+              models: [primary-chat, shared]
+`, func(connection, model, auth string) bool { return model == "primary-source" })
+	status, body := postSmokeChatResponse(t, f.baseURL, "primary-chat", false)
+	t.Log(status, f.calls())
+	if status != http.StatusOK || !strings.Contains(body, "primary-chat") || !slices.Equal(f.calls(), []string{"east/primary-source", "east/shared"}) {
+		t.Fatal("native primary and plugin fallback failed")
 	}
 }
