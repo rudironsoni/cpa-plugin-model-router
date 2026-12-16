@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
@@ -57,6 +58,7 @@ func hostPoolAccounts() ([]poolAccount, error) {
 }
 
 type poolCandidate struct {
+	published string
 	authIndex string
 	dispatchKey
 	bucket          string
@@ -69,13 +71,17 @@ type poolCandidate struct {
 type sessionKey [32]byte
 
 func poolSession(req pluginapi.ExecutorRequest, body []byte, alias string) sessionKey {
-	id, parent, agent := session.ClaudeMetadataIdentities(body)
-	id = firstNonEmpty(id, req.Headers.Get("X-Claude-Code-Session-Id"), req.Headers.Get("X-Session-Id"), req.Headers.Get("Session-Id"), executorMetadata(req, "canonical_session_id"), session.DerivedID(req.Metadata))
+	info, _ := session.ExtractSessionInfo(req.Headers, body, req.Metadata)
+	// An account alone cannot distinguish simultaneous conversations.
+	if strings.HasPrefix(info.SessionID, "user:") {
+		info.SessionID = ""
+	}
+	id := firstNonEmpty(info.SessionID, executorMetadata(req, "canonical_session_id"), session.DerivedID(req.Metadata))
 	if id == "" {
 		return sessionKey{}
 	}
 	caller := firstNonEmpty(executorMetadata(req, pluginapi.CallerScopeMetadataKey), clientCredential(req.Headers))
-	raw, _ := json.Marshal([]string{caller, alias, id, parent, agent})
+	raw, _ := json.Marshal([]string{caller, alias, id, info.ParentSessionID, info.AgentName})
 	return sha256.Sum256(raw)
 }
 
@@ -121,6 +127,7 @@ func (run *routeExecution) planPool(pool credentialPool, accounts []poolAccount)
 	for _, a := range run.plugin.config.Approvals {
 		approved[[3]string{a.Provider, a.AuthIndex, a.Model}] = budget >= 0 && budget <= int64(a.ContextTokens)
 	}
+	resolve := run.plugin.aliases.resolver(pool.Alias)
 	var plan []poolCandidate
 	for order, t := range pool.Targets {
 		for _, a := range accounts {
@@ -128,10 +135,20 @@ func (run *routeExecution) planPool(pool credentialPool, accounts []poolAccount)
 				continue
 			}
 			for _, m := range t.Models {
-				if !slices.Contains(a.Models, m) || (t.QualifiedOnly && !approved[[3]string{t.Provider, a.AuthIndex, m}]) {
+				if !slices.Contains(a.Models, m) {
 					continue
 				}
-				c := poolCandidate{authIndex: a.AuthIndex, dispatchKey: dispatchKey{provider: t.Provider, authID: a.ID, model: m}, priority: t.Priority, order: order, recent: a.recent, bucket: t.Bucket, dedupKey: t.DedupKey}
+				physical := m
+				if m == pool.Alias && (pool.Strategy == "quota-optimized" || t.QualifiedOnly) {
+					physical = resolve(a)
+				}
+				if physical == "" || (t.QualifiedOnly && !approved[[3]string{t.Provider, a.AuthIndex, physical}]) {
+					continue
+				}
+				c := poolCandidate{authIndex: a.AuthIndex, dispatchKey: dispatchKey{provider: t.Provider, authID: a.ID, model: physical}, priority: t.Priority, order: order, recent: a.recent, bucket: t.Bucket, dedupKey: t.DedupKey}
+				if physical != m {
+					c.published = m
+				}
 				if t.Native {
 					c.authID = ""
 				}

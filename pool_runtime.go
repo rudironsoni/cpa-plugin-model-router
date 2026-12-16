@@ -148,10 +148,19 @@ func (run *routeExecution) visitPool(pool credentialPool, stream bool) (bool, er
 	if err != nil {
 		return false, newRouteError(503, "pool_inventory_unavailable", pool.Alias, "credential inventory unavailable", "")
 	}
-	runtime := run.plugin.pools
-	id := poolSession(run.request, run.body.body, pool.Alias)
 	plan := run.planPool(pool, accounts)
 	path := []string{pool.Alias}
+	// The host owns account selection and retries for a plain alias.
+	if len(plan) > 0 && pool.Strategy == "quality-first" && len(pool.Targets) == 1 && len(pool.Targets[0].Models) == 1 && !pool.Targets[0].requiresPin() {
+		leaf := modelTarget{Provider: plan[0].provider, Model: plan[0].model}
+		ok, err := run.dispatchLeaf(run.root, path, leaf, leaf, stream, &poolCandidate{})
+		if !ok && err == nil {
+			err = run.lastErr
+		}
+		return ok, err
+	}
+	runtime := run.plugin.pools
+	id := poolSession(run.request, run.body.body, pool.Alias)
 	if pool.Strategy == "quota-pilot" || pool.Strategy == "quota-optimized" {
 		ready := plan[:0]
 		for _, c := range plan {
@@ -177,6 +186,14 @@ func (run *routeExecution) visitPool(pool credentialPool, stream bool) (bool, er
 		if delay := runtime.wait(c); delay > 0 {
 			run.cooling(path, leaf, delay)
 			continue
+		}
+		// A different target may have spent seconds retrying since planning.
+		if c.published != "" {
+			current := run.plugin.aliases.resolver(c.published)
+			i := slices.IndexFunc(accounts, func(a poolAccount) bool { return a.ID == c.authID && a.AuthIndex == c.authIndex })
+			if i < 0 || current(accounts[i]) != c.model {
+				continue
+			}
 		}
 		started := time.Now()
 		attempts := run.attempt

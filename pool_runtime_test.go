@@ -127,3 +127,57 @@ func TestPoolStrategies(t *testing.T) {
 		}
 	}
 }
+
+func TestStockSessionIdentity(t *testing.T) {
+	if poolSession(pluginapi.ExecutorRequest{}, []byte(`{"metadata":{"user_id":"account"}}`), "chat") != (sessionKey{}) {
+		t.Fatal("account identity is not a conversation")
+	}
+	req := pluginapi.ExecutorRequest{Headers: http.Header{"X-Session-Affinity": {"abc"}}}
+	if poolSession(req, nil, "chat") == (sessionKey{}) {
+		t.Fatal("ignored stock affinity header")
+	}
+	req.Headers = http.Header{"X-Claude-Code-Session-Id": {"s"}}
+	parent := poolSession(req, nil, "chat")
+	req.Headers.Set("X-Claude-Code-Agent-Id", "child")
+	if poolSession(req, nil, "chat") == parent {
+		t.Fatal("merged Claude agent and parent")
+	}
+}
+
+func TestStockSingleModelOwnsCredentialRetry(t *testing.T) {
+	p := testRouterPluginFromConfig(t, `credential_pools:
+ - alias: chat
+   targets:
+    - {provider: p, models: [m]}`)
+	p.pools = newPoolRuntime(time.Now)
+	p.inventory = func() ([]poolAccount, error) {
+		return []poolAccount{testAccount("p", "A", "m"), testAccount("p", "B", "m")}, nil
+	}
+	host := &fakeModelHost{execute: func(r pluginapi.HostModelExecutionRequest) (pluginapi.HostModelExecutionResponse, error) {
+		return pluginapi.HostModelExecutionResponse{StatusCode: 429}, nil
+	}}
+	for i := 0; i < 2; i++ {
+		_, err := p.executeWithHost(pluginapi.ExecutorRequest{Model: "chat", Payload: []byte("{}")}, host)
+		if err == nil || len(host.executeCalls) != i+1 || host.executeCalls[i].AuthID != "" || host.executeCalls[i].ForcedProvider != "p" {
+			t.Fatalf("want one native provider dispatch per request, got %d calls", len(host.executeCalls))
+		}
+	}
+}
+
+func TestSingleModelRespectsAccountPolicy(t *testing.T) {
+	p := testRouterPluginFromConfig(t, `credential_pools:
+ - alias: chat
+   targets:
+    - {provider: p, auth_index: idx-B, models: [m]}`)
+	p.pools = newPoolRuntime(time.Now)
+	p.inventory = func() ([]poolAccount, error) {
+		return []poolAccount{testAccount("p", "A", "m"), testAccount("p", "B", "m")}, nil
+	}
+	host := &fakeModelHost{execute: func(r pluginapi.HostModelExecutionRequest) (pluginapi.HostModelExecutionResponse, error) {
+		return pluginapi.HostModelExecutionResponse{StatusCode: 200, Body: []byte("{}")}, nil
+	}}
+	_, err := p.executeWithHost(pluginapi.ExecutorRequest{Model: "chat", Payload: []byte("{}")}, host)
+	if err != nil || len(host.executeCalls) != 1 || host.executeCalls[0].AuthID != "B" {
+		t.Fatalf("explicit account lost: %v", err)
+	}
+}

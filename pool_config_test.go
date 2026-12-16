@@ -69,6 +69,8 @@ func TestCredentialPoolInvalid(t *testing.T) {
 		strings.Replace(valid, "[A]", "[A, ' ']", 1),
 		strings.Replace(valid, "[A]", "[A, A]", 1),
 		strings.Replace(valid, "[A]", "[CHAT(high)]", 1),
+		strings.Replace(valid, "[A]", "[A, chat]", 1),
+		strings.Replace(valid, "[A]", "[CHAT]", 1),
 		valid + "  - alias: Chat\n" + target,
 		valid + "  - alias: A\n    targets: [{provider: other, models: [chat]}]",
 		valid + "routes: [{alias: A, models: [Z]}]",

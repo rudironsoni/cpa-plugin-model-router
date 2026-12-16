@@ -38,6 +38,10 @@ type poolTarget struct {
 	Native        bool     `yaml:"native,omitempty"`
 }
 
+func (t poolTarget) requiresPin() bool {
+	return t.AuthIndex != "" || t.RequiresModel != "" || t.QualifiedOnly || t.Bucket != ""
+}
+
 type poolApproval struct {
 	Provider      string `yaml:"provider"`
 	AuthIndex     string `yaml:"auth_index" json:"-"`
@@ -126,7 +130,7 @@ func validatePool(p credentialPool) error {
 		if t.Provider == "" || t.Provider == pluginID || len(t.Models) == 0 {
 			return fmt.Errorf("targets[%d]: expected an upstream provider and nonempty models", i)
 		}
-		if t.Native && (t.AuthIndex != "" || t.RequiresModel != "" || t.QualifiedOnly || t.Bucket != "") {
+		if t.Native && t.requiresPin() {
 			return fmt.Errorf("targets[%d]: native cannot enforce auth_index, requires_model, qualified_only or bucket", i)
 		}
 		seen := make(map[string]bool, len(t.Models))
@@ -169,7 +173,15 @@ func validatePoolRoutes(pools map[string]credentialPool, routes []modelRoute) er
 	}
 	for _, p := range pools {
 		for _, t := range p.Targets {
-			for _, m := range t.Models {
+			for index, m := range t.Models {
+				// The host skips this router on a nested dispatch. The exact
+				// primary must also exist in the selected provider's catalog.
+				if index == 0 && m == p.Alias {
+					if t.Native && p.Strategy == "quota-optimized" {
+						return fmt.Errorf("credential pool %q: quota-optimized OAuth primary requires pinned credential selection", p.Alias)
+					}
+					continue
+				}
 				base, _, _ := splitThinkingSuffix(m)
 				key := routeKey(base)
 				if _, exists := pools[key]; exists || aliases[key] {
